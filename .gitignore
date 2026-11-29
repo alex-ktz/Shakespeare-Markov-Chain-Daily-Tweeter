@@ -1,0 +1,13 @@
+# build output
+cmake-build-*/
+*.exe
+*.o
+tweets_generator
+
+# IDE
+.idea/
+
+# Python
+__pycache__/
+*.pyc
+.venv/

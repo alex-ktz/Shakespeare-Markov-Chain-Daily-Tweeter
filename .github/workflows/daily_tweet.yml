@@ -1,0 +1,69 @@
+name: Daily tweet
+
+on:
+  schedule:
+    # GitHub cron is in UTC. 10:00 in Israel is 07:00 UTC in summer (UTC+3)
+    # and 08:00 UTC in winter (UTC+2); the bot itself checks the local time
+    # and posts only once a day.
+    - cron: "0 7 * * *"
+    - cron: "0 8 * * *"
+  workflow_dispatch: # "Run workflow" button on the Actions tab
+    inputs:
+      dry_run:
+        description: "Dry run: only print the tweet, don't post it"
+        type: boolean
+        default: true
+
+permissions:
+  contents: write # to commit state/bot_state.json
+
+concurrency:
+  group: daily-tweet # never run two at once (no double posts)
+
+jobs:
+  tweet:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Build the generator
+        run: >
+          gcc -O2 -Wall -Wextra -Wvla -std=c99
+          -DDATA_DIR="\"$GITHUB_WORKSPACE\""
+          tweets_generator.c markov_chain.c linked_list.c -o tweets_generator
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install bot dependencies
+        run: pip install -r bot/requirements.txt
+
+      - name: Generate and post
+        env:
+          X_API_KEY: ${{ secrets.X_API_KEY }}
+          X_API_SECRET: ${{ secrets.X_API_SECRET }}
+          X_ACCESS_TOKEN: ${{ secrets.X_ACCESS_TOKEN }}
+          X_ACCESS_TOKEN_SECRET: ${{ secrets.X_ACCESS_TOKEN_SECRET }}
+          X_BEARER_TOKEN: ${{ secrets.X_BEARER_TOKEN }}
+          BOT_AUTHOR: shakespeare
+          BOT_MAX_CHARS: "280"
+          BOT_TIMEZONE: Asia/Jerusalem
+          BOT_POST_HOUR: "10"
+        run: >
+          python bot/post_tweet.py
+          ${{ github.event_name == 'workflow_dispatch' && '--force' || '' }}
+          ${{ github.event_name == 'workflow_dispatch' && inputs.dry_run && '--dry-run' || '' }}
+
+      - name: Save the bot state
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add state/bot_state.json
+          if git diff --cached --quiet; then
+            echo "Nothing to save"
+          else
+            git commit -m "Bot: posted tweet $(date -u +%F)"
+            git push
+          fi
