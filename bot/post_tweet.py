@@ -128,14 +128,62 @@ def generate_tweet(seeds):
     return tweet
 
 
+SECRET_NAMES = ["X_API_KEY", "X_API_SECRET", "X_ACCESS_TOKEN",
+                "X_ACCESS_TOKEN_SECRET", "X_BEARER_TOKEN"]
+
+
+def secret(name):
+    """A secret from the environment, without stray spaces or line breaks
+    (a pasted newline at the end of a GitHub secret breaks the signature)."""
+    return os.environ.get(name, "").strip()
+
+
+def describe_secrets():
+    """Logs the shape of each secret (never its value) to spot mix-ups."""
+    for name in SECRET_NAMES:
+        raw = os.environ.get(name, "")
+        value = raw.strip()
+        notes = [f"length {len(value)}"]
+        if raw != value:
+            notes.append("HAD SPACES/NEWLINES AROUND IT (removed)")
+        if not value:
+            notes.append("MISSING")
+        if name == "X_ACCESS_TOKEN":
+            notes.append("digits-dash shape: " + ("yes" if re.fullmatch(r"\d+-\w+", value) else "NO"))
+        if name == "X_BEARER_TOKEN":
+            notes.append("starts with AAAA: " + ("yes" if value.startswith("AAAA") else "NO"))
+        if name in ("X_API_KEY", "X_API_SECRET") and not re.fullmatch(r"\w+", value):
+            notes.append("CONTAINS UNEXPECTED CHARACTERS (Client ID/Secret instead?)")
+        log(f"  {name}: {', '.join(notes)}")
+
+
+def explain_x_error(client, error):
+    """Logs everything X said about a failed request, and whether the same
+    keys can at least log in, to tell bad keys from missing permissions."""
+    response = getattr(error, "response", None)
+    if response is not None:
+        log(f"X answered {response.status_code}: {response.text[:500]}")
+    log("Secrets as received:")
+    describe_secrets()
+    try:
+        me = client.get_me(user_auth=True)
+        log(f"Login test OK: the keys belong to @{me.data.username}. "
+            "So the keys are valid; posting itself is refused "
+            "(app permissions, access level or credit).")
+    except Exception as login_error:
+        login_response = getattr(login_error, "response", None)
+        detail = login_response.text[:300] if login_response is not None else login_error
+        log(f"Login test FAILED too ({detail}). X rejects these keys themselves.")
+
+
 def make_client():
     import tweepy  # imported here so --dry-run works without it installed
     return tweepy.Client(
-        bearer_token=os.environ["X_BEARER_TOKEN"],
-        consumer_key=os.environ["X_API_KEY"],
-        consumer_secret=os.environ["X_API_SECRET"],
-        access_token=os.environ["X_ACCESS_TOKEN"],
-        access_token_secret=os.environ["X_ACCESS_TOKEN_SECRET"],
+        bearer_token=secret("X_BEARER_TOKEN"),
+        consumer_key=secret("X_API_KEY"),
+        consumer_secret=secret("X_API_SECRET"),
+        access_token=secret("X_ACCESS_TOKEN"),
+        access_token_secret=secret("X_ACCESS_TOKEN_SECRET"),
     )
 
 
@@ -173,7 +221,7 @@ def main():
                 client = make_client()
                 replies = fetch_replies(client, last_id)
                 # an access token looks like "<user id>-<random>"
-                bot_user_id = os.environ["X_ACCESS_TOKEN"].split("-", 1)[0]
+                bot_user_id = secret("X_ACCESS_TOKEN").split("-", 1)[0]
             reply = most_liked_reply(replies, last_id, bot_user_id)
         except Exception as error:  # replies are a bonus; never skip the tweet for them
             log(f"Could not read replies ({error}); using a random start word.")
@@ -193,7 +241,12 @@ def main():
         return 0
 
     client = client or make_client()
-    response = client.create_tweet(text=tweet)
+    try:
+        response = client.create_tweet(text=tweet)
+    except Exception as error:
+        log(f"Posting failed: {error}")
+        explain_x_error(client, error)
+        return 1
     tweet_id = str(response.data["id"])
     log(f"Posted tweet {tweet_id}")
     state["last_tweet_id"] = tweet_id
