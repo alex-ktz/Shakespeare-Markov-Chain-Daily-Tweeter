@@ -2,7 +2,7 @@
 
 A Markov chain (written in C) trained on the works of 13 authors in English,
 French and Hebrew, generating tweets in their style. A GitHub Actions bot posts
-one Shakespeare tweet to X every day at 10:00 (Israel time).
+one Shakespeare tweet to X every morning between 07:00 and 10:00 (Israel time).
 
 ## Running it locally
 
@@ -26,9 +26,9 @@ Each run of [.github/workflows/daily_tweet.yml](.github/workflows/daily_tweet.ym
 4. saves the new tweet's id in [state/bot_state.json](state/bot_state.json)
    (committed back to the repo) so tomorrow's run can find its replies.
 
-GitHub's cron runs in UTC, so the workflow starts at 07:00 and 08:00 UTC and
-the bot posts only when it is 10:00 in Israel, at most once a day. That keeps
-10:00 correct in both summer and winter time.
+GitHub's cron runs in UTC and may delay or drop runs, so the workflow starts
+several times each morning and the bot posts at the first run between 07:00 and
+09:59 in Israel, at most once a day, in both summer and winter time.
 
 ### One-time setup
 
