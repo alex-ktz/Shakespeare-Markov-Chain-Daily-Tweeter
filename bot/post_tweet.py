@@ -27,10 +27,11 @@ STATE_FILE = Path(os.environ.get("BOT_STATE_FILE", ROOT / "state" / "bot_state.j
 AUTHOR = os.environ.get("BOT_AUTHOR", "shakespeare")
 MAX_CHARS = int(os.environ.get("BOT_MAX_CHARS", "280"))
 TIMEZONE = ZoneInfo(os.environ.get("BOT_TIMEZONE", "Asia/Jerusalem"))
-# GitHub cron runs in UTC, so the workflow fires at two UTC times and the bot
-# posts only when it is POST_HOUR (or the hour after, if GitHub was late)
-# in TIMEZONE, at most once per day.
+# GitHub cron runs in UTC and may delay or drop runs, so the workflow fires
+# several times; the bot posts at the first run between POST_HOUR:00 and
+# LATEST_HOUR:59 in TIMEZONE, at most once per day.
 POST_HOUR = int(os.environ.get("BOT_POST_HOUR", "10"))
+LATEST_HOUR = int(os.environ.get("BOT_LATEST_HOUR", "13"))
 HISTORY_LENGTH = 30
 
 
@@ -204,8 +205,9 @@ def main():
         if state.get("last_post_date") == today:
             log(f"Already posted today ({today}); nothing to do.")
             return 0
-        if now.hour not in (POST_HOUR, POST_HOUR + 1):
-            log(f"It is {now:%H:%M} in {TIMEZONE.key}; posting happens at {POST_HOUR}:00.")
+        if not POST_HOUR <= now.hour <= LATEST_HOUR:
+            log(f"It is {now:%H:%M} in {TIMEZONE.key}; posting happens between "
+                f"{POST_HOUR}:00 and {LATEST_HOUR}:59.")
             return 0
 
     client = None

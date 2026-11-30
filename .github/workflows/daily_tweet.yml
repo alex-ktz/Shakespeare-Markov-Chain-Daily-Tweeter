@@ -3,10 +3,14 @@ name: Daily tweet
 on:
   schedule:
     # GitHub cron is in UTC. 10:00 in Israel is 07:00 UTC in summer (UTC+3)
-    # and 08:00 UTC in winter (UTC+2); the bot itself checks the local time
-    # and posts only once a day.
-    - cron: "0 7 * * *"
-    - cron: "0 8 * * *"
+    # and 08:00 UTC in winter (UTC+2). GitHub may delay or drop scheduled
+    # runs (most often exactly on the hour), so there are odd-minute runs
+    # plus backups; the bot posts at the first run between 10:00 and 13:59
+    # Israel time and at most once a day.
+    - cron: "17 7 * * *"
+    - cron: "17 8 * * *"
+    - cron: "47 9 * * *"
+    - cron: "47 10 * * *"
   workflow_dispatch: # "Run workflow" button on the Actions tab
     inputs:
       dry_run:
@@ -51,6 +55,7 @@ jobs:
           BOT_MAX_CHARS: "280"
           BOT_TIMEZONE: Asia/Jerusalem
           BOT_POST_HOUR: "10"
+          BOT_LATEST_HOUR: "13"
         run: >
           python bot/post_tweet.py
           ${{ github.event_name == 'workflow_dispatch' && '--force' || '' }}
