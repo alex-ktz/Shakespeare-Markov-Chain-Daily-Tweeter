@@ -87,15 +87,48 @@ def most_liked_reply(replies, tweet_id, bot_user_id):
     return min(direct, key=lambda r: (-r["like_count"], r["created_at"]))
 
 
-def fetch_replies(client, tweet_id):
-    """Replies to tweet_id from the last 7 days (X's recent search window)."""
-    response = client.search_recent_tweets(
-        query=f"conversation_id:{tweet_id} is:reply",
-        tweet_fields=["author_id", "created_at", "public_metrics", "referenced_tweets"],
-        max_results=100,
-    )
+REPLY_FIELDS = ["author_id", "created_at", "public_metrics", "referenced_tweets"]
+
+
+def fetch_replies(client, tweet_id, bot_user_id):
+    """Replies to tweet_id. First X's recent search (7-day window); X filters
+    some replies out of search (e.g. from new accounts), so if it finds none,
+    also look through the bot's mentions, since every reply mentions the bot."""
     replies = []
-    for tweet in response.data or []:
+    problems = []
+    try:
+        response = client.search_recent_tweets(
+            query=f"conversation_id:{tweet_id} is:reply",
+            tweet_fields=REPLY_FIELDS, max_results=100)
+        replies = to_reply_dicts(response.data)
+        log(f"Search found {len(replies)} tweet(s) in the conversation.")
+    except Exception as error:
+        log(f"Search for replies failed: {describe_error(error)}")
+        problems.append(f"search: {error}")
+    if not any(r["replied_to"] == str(tweet_id) for r in replies):
+        try:
+            response = client.get_users_mentions(
+                id=bot_user_id, since_id=tweet_id, tweet_fields=REPLY_FIELDS,
+                max_results=100, user_auth=True)
+            mentions = to_reply_dicts(response.data)
+            log(f"Mentions since that tweet: {len(mentions)}.")
+            replies += mentions
+        except Exception as error:
+            log(f"Reading mentions failed: {describe_error(error)}")
+            problems.append(f"mentions: {error}")
+    return replies, problems
+
+
+def describe_error(error):
+    response = getattr(error, "response", None)
+    if response is not None:
+        return f"{error} | X said: {response.text[:300]}"
+    return str(error)
+
+
+def to_reply_dicts(tweets):
+    replies = []
+    for tweet in tweets or []:
         replied_to = next((ref.id for ref in (tweet.referenced_tweets or [])
                            if ref.type == "replied_to"), None)
         replies.append({
@@ -120,13 +153,15 @@ def generate_tweet(seeds):
     for seed in seeds:
         command += ["--seed", seed]
     result = subprocess.run(command, capture_output=True, cwd=ROOT)
-    log(result.stderr.decode("utf-8", errors="replace").strip())
+    notes = result.stderr.decode("utf-8", errors="replace").strip()
+    log(notes)
     if result.returncode != 0:
         raise RuntimeError(f"generator failed with exit code {result.returncode}")
     tweet = result.stdout.decode("utf-8").strip()
     if not tweet or len(tweet) > MAX_CHARS:
         raise RuntimeError(f"generator returned an unusable tweet: {tweet!r}")
-    return tweet
+    used = re.search(r'Starting with "(.*)"', notes)  # absent if it chose a random word
+    return tweet, used.group(1) if used else None
 
 
 SECRET_NAMES = ["X_API_KEY", "X_API_SECRET", "X_ACCESS_TOKEN",
@@ -213,30 +248,42 @@ def main():
     client = None
     seeds = []
     reply = None
+    seed_note = "no previous tweet"
     last_id = state.get("last_tweet_id")
     if last_id:
         try:
             if args.fake_replies:
                 replies = json.loads(args.fake_replies.read_text(encoding="utf-8"))
                 bot_user_id = "0"
+                problems = []
             else:
                 client = make_client()
-                replies = fetch_replies(client, last_id)
                 # an access token looks like "<user id>-<random>"
                 bot_user_id = secret("X_ACCESS_TOKEN").split("-", 1)[0]
+                replies, problems = fetch_replies(client, last_id, bot_user_id)
+            for r in replies:
+                kind = ("direct reply" if r["replied_to"] == str(last_id)
+                        else f"reply to {r['replied_to']}")
+                if r["author_id"] == str(bot_user_id):
+                    kind += ", by the bot itself"
+                log(f"  - {kind}, {r['like_count']} likes: {r['text']!r}")
             reply = most_liked_reply(replies, last_id, bot_user_id)
+            seed_note = ("reading replies failed: " + "; ".join(problems) if problems and not replies
+                         else "no direct replies from other accounts")
         except Exception as error:  # replies are a bonus; never skip the tweet for them
-            log(f"Could not read replies ({error}); using a random start word.")
+            log(f"Could not read replies ({describe_error(error)}); using a random start word.")
+            seed_note = f"reading replies failed: {error}"
     if reply:
         word = first_word(reply["text"])
         log(f"Most-liked reply ({reply['like_count']} likes): {reply['text']!r}")
+        seed_note = f"top reply ({reply['like_count']} likes): {reply['text'][:100]}"
         if word:
             seeds = seed_variants(word)
             log(f"Seed candidates: {seeds}")
     else:
-        log("No reply to use; starting with a random word.")
+        log(f"No reply to use ({seed_note}); starting with a random word.")
 
-    tweet = generate_tweet(seeds)
+    tweet, used_seed = generate_tweet(seeds)
     print(tweet)
     if args.dry_run:
         log("Dry run: not posted, state unchanged.")
@@ -254,7 +301,7 @@ def main():
     state["last_tweet_id"] = tweet_id
     state["last_post_date"] = today
     state["history"] = ([{"date": today, "id": tweet_id, "text": tweet,
-                          "seed": seeds[0] if seeds else None}]
+                          "seed": used_seed, "seed_note": seed_note}]
                         + state.get("history", []))[:HISTORY_LENGTH]
     save_state(state)
     return 0
