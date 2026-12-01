@@ -99,7 +99,8 @@ def fetch_replies(client, tweet_id, bot_user_id):
     try:
         response = client.search_recent_tweets(
             query=f"conversation_id:{tweet_id} is:reply",
-            tweet_fields=REPLY_FIELDS, max_results=100)
+            tweet_fields=REPLY_FIELDS, max_results=100,
+            user_auth=True)  # same keys as posting; the Bearer Token is not needed
         replies = to_reply_dicts(response.data)
         log(f"Search found {len(replies)} tweet(s) in the conversation.")
     except Exception as error:
