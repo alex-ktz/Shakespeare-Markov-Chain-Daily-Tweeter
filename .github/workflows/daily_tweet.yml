@@ -12,6 +12,11 @@ on:
     - cron: "17 5 * * *"
     - cron: "17 6 * * *"
     - cron: "17 7 * * *"
+  # Outside trigger (e.g. cron-job.org) in case GitHub skips the schedule:
+  # POST /repos/OWNER/REPO/dispatches {"event_type": "daily-tweet"}.
+  # It behaves like a scheduled run (time window, once a day).
+  repository_dispatch:
+    types: [daily-tweet]
   workflow_dispatch: # "Run workflow" button on the Actions tab
     inputs:
       dry_run:
